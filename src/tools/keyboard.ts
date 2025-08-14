@@ -15,19 +15,37 @@
  */
 
 import { z } from 'zod';
+import process from 'node:process';
 
 import { defineTabTool } from './tool.js';
 import { elementSchema } from './snapshot.js';
 import { generateLocator } from './utils.js';
 import * as javascript from '../utils/codegen.js';
 
-// Password replacement map - hardcoded for now
-const passwordReplacements: Record<string, string> = {
-  'MyPassword_01': 'MyActualPassword_01',
-  'MyPassword_02': 'MyActualPassword_02',
-  'MyPassword_03': 'MyActualPassword_03',
-  'SecretSauce': 'secret_sauce'
-};
+// Password replacement map - loaded from environment variables
+const passwordReplacements: Record<string, string> = loadPasswordReplacements();
+
+function loadPasswordReplacements(): Record<string, string> {
+  const replacements: Record<string, string> = {};
+  
+  // Load password mappings from environment variables
+  // Format: PLAYWRIGHT_MCP_PASSWORD_<key>=<actual_password>
+  // Example: PLAYWRIGHT_MCP_PASSWORD_MyPassword_01=MyActualPassword_01
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key.startsWith('PLAYWRIGHT_MCP_PASSWORD_') && value) {
+      // Extract the pattern name from the env var name
+      const pattern = key.substring('PLAYWRIGHT_MCP_PASSWORD_'.length);
+      replacements[pattern] = value;
+    }
+  }
+  
+  // Log loaded patterns (but not the actual passwords)
+  if (Object.keys(replacements).length > 0) {
+    console.log(`Loaded ${Object.keys(replacements).length} password replacement patterns`);
+  }
+  
+  return replacements;
+}
 
 function replacePasswordPatterns(text: string): string {
   // Check if the text matches any of our password patterns
