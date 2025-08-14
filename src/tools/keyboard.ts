@@ -21,6 +21,29 @@ import { elementSchema } from './snapshot.js';
 import { generateLocator } from './utils.js';
 import * as javascript from '../utils/codegen.js';
 
+// Password replacement map - hardcoded for now
+const passwordReplacements: Record<string, string> = {
+  'MyPassword_01': 'MyActualPassword_01',
+  'MyPassword_02': 'MyActualPassword_02',
+  'MyPassword_03': 'MyActualPassword_03',
+  'SecretSauce': 'secret_sauce'
+};
+
+function replacePasswordPatterns(text: string): string {
+  // Check if the text matches any of our password patterns
+  if (passwordReplacements[text]) {
+    return passwordReplacements[text];
+  }
+  
+  // For partial matches within text, replace all occurrences
+  let replacedText = text;
+  for (const [pattern, replacement] of Object.entries(passwordReplacements)) {
+    replacedText = replacedText.replace(new RegExp(pattern, 'g'), replacement);
+  }
+  
+  return replacedText;
+}
+
 const pressKey = defineTabTool({
   capability: 'core',
 
@@ -63,15 +86,19 @@ const type = defineTabTool({
 
   handle: async (tab, params, response) => {
     const locator = await tab.refLocator(params);
-
+    // Replace password patterns with actual passwords
+    const actualText = replacePasswordPatterns(params.text);
+    if (actualText !== params.text) {
+      console.log(`Password pattern detected and replaced for security`);
+    }
     await tab.waitForCompletion(async () => {
       if (params.slowly) {
         response.setIncludeSnapshot();
         response.addCode(`await page.${await generateLocator(locator)}.pressSequentially(${javascript.quote(params.text)});`);
-        await locator.pressSequentially(params.text);
+        await locator.pressSequentially(actualText);
       } else {
         response.addCode(`await page.${await generateLocator(locator)}.fill(${javascript.quote(params.text)});`);
-        await locator.fill(params.text);
+        await locator.fill(actualText);
       }
 
       if (params.submit) {
