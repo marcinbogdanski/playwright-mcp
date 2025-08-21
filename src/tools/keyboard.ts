@@ -16,6 +16,7 @@
 
 import { z } from 'zod';
 import process from 'node:process';
+import * as readline from 'readline';
 
 import { defineTabTool } from './tool.js';
 import { elementSchema } from './snapshot.js';
@@ -23,29 +24,91 @@ import { generateLocator } from './utils.js';
 import * as javascript from '../utils/codegen.js';
 
 // Password replacement map - loaded from environment variables
-const passwordReplacements: Record<string, string> = loadPasswordReplacements();
+const passwordReplacements: Record<string, string> = {};
+let passwordsLoaded = false;
 
-function loadPasswordReplacements(): Record<string, string> {
-  const replacements: Record<string, string> = {};
+async function promptForPassword(name: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout,
+      terminal: true
+    });
+
+    // Write the prompt
+    process.stdout.write(`Enter password for '${name}': `);
+    
+    // Store the password characters
+    let password = '';
+    
+    // Mute the output
+    (rl as any)._writeToOutput = function _writeToOutput(stringToWrite: string) {
+      // Only write the prompt, not the password characters
+      if (stringToWrite === `Enter password for '${name}': `) {
+        (rl as any).output.write(stringToWrite);
+      } else if (stringToWrite === '\r\n' || stringToWrite === '\n') {
+        (rl as any).output.write(stringToWrite);
+      }
+      // Don't write password characters
+    };
+
+    // Listen for the line event (when user presses Enter)
+    rl.on('line', (input: string) => {
+      password = input;
+      rl.close();
+    });
+
+    rl.on('close', () => {
+      resolve(password);
+    });
+
+    rl.on('error', (err: Error) => {
+      reject(err);
+    });
+  });
+}
+
+async function loadPasswordReplacements(): Promise<void> {
+  if (passwordsLoaded) return;
+  
+  const toPrompt: string[] = [];
   
   // Load password mappings from environment variables
   // Format: PLAYWRIGHT_MCP_PASSWORD_<key>=<actual_password>
-  // Example: PLAYWRIGHT_MCP_PASSWORD_MyPassword_01=MyActualPassword_01
+  // If value is 'ASK', prompt for it at runtime
   for (const [key, value] of Object.entries(process.env)) {
     if (key.startsWith('PLAYWRIGHT_MCP_PASSWORD_') && value) {
-      // Extract the pattern name from the env var name
       const pattern = key.substring('PLAYWRIGHT_MCP_PASSWORD_'.length);
-      replacements[pattern] = value;
+      if (value === 'ASK') {
+        toPrompt.push(pattern);
+      } else {
+        passwordReplacements[pattern] = value;
+      }
+    }
+  }
+  
+  // Prompt for passwords that need input
+  for (const pattern of toPrompt) {
+    try {
+      const password = await promptForPassword(pattern);
+      passwordReplacements[pattern] = password;
+    } catch (err) {
+      console.error(`Failed to read password for '${pattern}':`, err);
+      process.exit(1);
     }
   }
   
   // Log loaded patterns (but not the actual passwords)
-  if (Object.keys(replacements).length > 0) {
-    console.log(`Loaded ${Object.keys(replacements).length} password replacement patterns`);
+  const totalPatterns = Object.keys(passwordReplacements).length;
+  if (totalPatterns > 0) {
+    console.log(`Loaded ${totalPatterns} password replacement patterns (${toPrompt.length} prompted)`);
   }
   
-  return replacements;
+  passwordsLoaded = true;
 }
+
+// Initialize password loading on first import
+await loadPasswordReplacements();
 
 function replacePasswordPatterns(text: string): string {
   // Check if the text matches any of our password patterns
